@@ -1,0 +1,23 @@
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
+
+# Secrets — never commit
+*.xcconfig.local
+Secrets.xcconfig
+.env
+*.p8
+*.p12
+*.mobileprovision
+
+# Python
+__pycache__/
+*.pyc
