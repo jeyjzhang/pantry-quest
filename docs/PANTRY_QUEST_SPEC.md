@@ -248,7 +248,7 @@ Implementation notes: three tabs, each with its own `NavigationStack` and shared
   - Cooking mode warns once if saving fails, and asks before leaving unsaved.
   - Picking a new photo cancels an older one still loading. Odd HTTP statuses say "couldn't reach that site".
 - [x] Pixel font swap dropped: SF Rounded was kept for readability (see risks).
-- [ ] Later, if wanted: a Stop button for screenshot reading, keeping partial screenshot text, renaming unreadable drafts instead of dropping them, and a "New Shelf" button on the empty home shelf.
+- [x] Polish (2026-12-17): screenshot reading has a Stop button and keeps the pages it already read; one unreadable screenshot no longer discards the others (`ScreenshotBatchReader`). A saved draft that no longer decodes is moved aside as `<key>.unreadable-<time>.json` (newest 3 kept) instead of being overwritten by the next autosave. The empty home shelf has a "New Shelf" button.
 
 ---
 

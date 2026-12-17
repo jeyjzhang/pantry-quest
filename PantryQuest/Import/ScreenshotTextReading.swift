@@ -54,6 +54,68 @@ struct VisionScreenshotReader: ScreenshotTextReading {
     }
 }
 
+/// Reads several screenshots in order, keeping whatever could be read. One bad image
+/// doesn't throw away the others, and stopping keeps the pages already read.
+enum ScreenshotBatchReader {
+    struct Outcome: Equatable {
+        /// The joined text of every page that read; empty if none did.
+        var text: String
+        var readCount: Int
+        var failedCount: Int
+        /// Screenshots never reached because reading was stopped.
+        var skippedCount: Int
+        var stopped: Bool { skippedCount > 0 }
+    }
+
+    /// `images` loads each screenshot's data when called, so a stop skips loading too.
+    static func read(
+        _ images: [@Sendable () async throws -> Data?],
+        with reader: any ScreenshotTextReading
+    ) async -> Outcome {
+        var pages: [[ScreenshotTextLayout.Fragment]] = []
+        var failed = 0
+        for (index, load) in images.enumerated() {
+            if Task.isCancelled {
+                return outcome(pages, failed: failed, skipped: images.count - index)
+            }
+            do {
+                guard let data = try await load() else { throw ScreenshotReadError.unreadableImage }
+                let fragments = try await reader.fragments(in: data)
+                // A stop that arrived while this image was being read still counts it as read.
+                if fragments.isEmpty { failed += 1 } else { pages.append(fragments) }
+            } catch {
+                if Task.isCancelled {
+                    return outcome(pages, failed: failed, skipped: images.count - index)
+                }
+                failed += 1
+            }
+        }
+        return outcome(pages, failed: failed, skipped: 0)
+    }
+
+    private static func outcome(_ pages: [[ScreenshotTextLayout.Fragment]], failed: Int, skipped: Int) -> Outcome {
+        let text = ScreenshotTextLayout.text(from: pages)
+        return Outcome(text: text, readCount: text.isEmpty ? 0 : pages.count, failedCount: failed + (text.isEmpty ? pages.count : 0), skippedCount: skipped)
+    }
+
+    /// What to tell the cook after reading. Nil when nothing was read and nothing is worth saying.
+    static func note(for outcome: Outcome) -> String? {
+        guard outcome.readCount > 0 else { return nil }
+        let read = outcome.readCount == 1 ? "1 screenshot" : "\(outcome.readCount) screenshots"
+        var parts = ["Read \(read)."]
+        if outcome.failedCount > 0 {
+            parts.append(outcome.failedCount == 1
+                ? "1 had no readable text, so it was skipped."
+                : "\(outcome.failedCount) had no readable text, so they were skipped.")
+        }
+        if outcome.stopped {
+            parts.append("Stopped before the last \(outcome.skippedCount == 1 ? "one" : "\(outcome.skippedCount)").")
+        }
+        parts.append("Check the text above for misread words, then sort it.")
+        return parts.joined(separator: " ")
+    }
+}
+
 /// Turns recognized fragments into recipe text: reading order, app chrome removed,
 /// wrapped lines rejoined, and overlap between consecutive screenshots dropped.
 /// Pure and deterministic so it can be unit tested without images.

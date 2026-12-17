@@ -178,6 +178,34 @@ final class DraftStoreTests: XCTestCase {
         XCTAssertNil(store.load(key: RecipeDraftKeys.newRecipe))
     }
 
+    func testUnreadableDraftIsSetAsideNotOverwritten() throws {
+        let store = FileRecipeDraftStore(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let damaged = Data("{\"draft\": {\"title\": \"Grandma's".utf8)
+        try damaged.write(to: directory.appending(path: "new-recipe.json"))
+
+        XCTAssertNil(store.load(key: RecipeDraftKeys.newRecipe))
+        let kept = store.unreadableDrafts()
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(try Data(contentsOf: kept[0]), damaged)
+
+        // The next autosave writes a fresh file and leaves the damaged one alone.
+        try store.save(StoredDraft(draft: RecipeDraft(), savedAt: .now), key: RecipeDraftKeys.newRecipe)
+        XCTAssertNotNil(store.load(key: RecipeDraftKeys.newRecipe))
+        XCTAssertEqual(store.unreadableDrafts().count, 1)
+    }
+
+    func testOnlyTheNewestUnreadableDraftsAreKept() throws {
+        let store = FileRecipeDraftStore(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for _ in 0..<(FileRecipeDraftStore.keptUnreadableLimit + 2) {
+            try Data("not json".utf8).write(to: directory.appending(path: "new-recipe.json"))
+            XCTAssertNil(store.load(key: RecipeDraftKeys.newRecipe))
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        XCTAssertEqual(store.unreadableDrafts().count, FileRecipeDraftStore.keptUnreadableLimit)
+    }
+
     @MainActor func testEditorModelAutosavesAndOffersResume() {
         let store = InMemoryRecipeDraftStore()
         let model = RecipeEditorModel(recipe: nil, draftStore: store)

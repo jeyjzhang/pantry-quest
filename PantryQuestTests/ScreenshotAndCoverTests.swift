@@ -123,6 +123,66 @@ final class ScreenshotTextLayoutTests: XCTestCase {
     }
 }
 
+/// Hands back canned text per image, keyed by the image's bytes; "bad" throws.
+private struct FakeScreenshotReader: ScreenshotTextReading {
+    var delay: Duration = .zero
+
+    func fragments(in imageData: Data) async throws -> [ScreenshotTextLayout.Fragment] {
+        if delay > .zero { try? await Task.sleep(for: delay) }
+        let key = String(decoding: imageData, as: UTF8.self)
+        if key == "bad" { throw ScreenshotReadError.unreadableImage }
+        return [.init(text: key, box: CGRect(x: 0.05, y: 0.4, width: 0.5, height: 0.03))]
+    }
+}
+
+final class ScreenshotBatchReaderTests: XCTestCase {
+    private func loaders(_ keys: [String]) -> [@Sendable () async throws -> Data?] {
+        keys.map { key in { Data(key.utf8) } }
+    }
+
+    func testOneBadScreenshotKeepsTheOthers() async {
+        let outcome = await ScreenshotBatchReader.read(
+            loaders(["2 cups rice", "bad", "Rinse the rice."]), with: FakeScreenshotReader()
+        )
+        XCTAssertEqual(outcome.text, "2 cups rice\n\nRinse the rice.")
+        XCTAssertEqual(outcome.readCount, 2)
+        XCTAssertEqual(outcome.failedCount, 1)
+        XCTAssertFalse(outcome.stopped)
+        let note = ScreenshotBatchReader.note(for: outcome) ?? ""
+        XCTAssertTrue(note.contains("Read 2 screenshots"), note)
+        XCTAssertTrue(note.contains("1 had no readable text"), note)
+    }
+
+    func testAllBadGivesNoTextAndNoNote() async {
+        let outcome = await ScreenshotBatchReader.read(loaders(["bad", "bad"]), with: FakeScreenshotReader())
+        XCTAssertEqual(outcome.text, "")
+        XCTAssertEqual(outcome.failedCount, 2)
+        XCTAssertNil(ScreenshotBatchReader.note(for: outcome))
+    }
+
+    func testMissingImageDataCountsAsFailed() async {
+        let images: [@Sendable () async throws -> Data?] = [{ nil }, { Data("1 egg".utf8) }]
+        let outcome = await ScreenshotBatchReader.read(images, with: FakeScreenshotReader())
+        XCTAssertEqual(outcome.text, "1 egg")
+        XCTAssertEqual(outcome.failedCount, 1)
+    }
+
+    func testStoppingKeepsWhatWasAlreadyRead() async {
+        let reader = FakeScreenshotReader(delay: .milliseconds(150))
+        let images = loaders(["1 onion", "2 carrots", "3 potatoes", "4 leeks"])
+        let task = Task { await ScreenshotBatchReader.read(images, with: reader) }
+        try? await Task.sleep(for: .milliseconds(220))
+        task.cancel()
+        let outcome = await task.value
+        XCTAssertTrue(outcome.stopped)
+        XCTAssertGreaterThanOrEqual(outcome.readCount, 1)
+        XCTAssertTrue(outcome.text.hasPrefix("1 onion"), outcome.text)
+        XCTAssertEqual(outcome.readCount + outcome.failedCount + outcome.skippedCount, 4)
+        let note = ScreenshotBatchReader.note(for: outcome) ?? ""
+        XCTAssertTrue(note.contains("Stopped before"), note)
+    }
+}
+
 final class PixelArtCoverTests: XCTestCase {
     private func photo(_ draw: (CGContext) -> Void) -> Data {
         UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { draw($0.cgContext) }.jpegData(compressionQuality: 0.9)!

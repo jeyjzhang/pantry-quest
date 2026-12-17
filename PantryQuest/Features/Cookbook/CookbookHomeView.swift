@@ -76,7 +76,9 @@ struct CookbookHomeView: View {
                     if collections.isEmpty {
                         EmptyStateView(
                             title: "The shelves are bare",
-                            message: "Shelves group recipes your way, like “Weeknight Dinners” or “Bake Sale”. A recipe can sit on more than one."
+                            message: "Shelves group recipes your way, like “Weeknight Dinners” or “Bake Sale”. A recipe can sit on more than one.",
+                            actionTitle: "New Shelf",
+                            action: { activeSheet = .newShelf }
                         ) {
                             PixelSprite(SpriteLibrary.jar, pixelSize: 4)
                         }
@@ -107,6 +109,8 @@ struct CookbookHomeView: View {
                 RecipeEditorSheet(recipe: nil, resuming: route.resuming) { saved in
                     path.append(saved)
                 }
+            case .newShelf:
+                ShelfEditorSheet(route: .new, shelfCount: collections.count)
             }
         }
     }
@@ -121,11 +125,13 @@ struct NewRecipeRoute: Identifiable {
 enum HomeSheet: Identifiable {
     case addRecipe
     case editor(NewRecipeRoute)
+    case newShelf
 
     var id: String {
         switch self {
         case .addRecipe: "add"
         case .editor(let route): "editor-\(route.id)"
+        case .newShelf: "new-shelf"
         }
     }
 }

@@ -31,6 +31,8 @@ struct PasteRecipeTextView: View {
     @FocusState private var isEditorFocused: Bool
     @State private var screenshotItems: [PhotosPickerItem] = []
     @State private var isReadingScreenshots = false
+    @State private var readingTask: Task<Void, Never>?
+    @State private var isStopping = false
     @State private var screenshotNote: String?
 
     private let limit = HeuristicRecipeTextParser.characterLimit
@@ -88,6 +90,7 @@ struct PasteRecipeTextView: View {
             }
         }
         .interactiveDismissDisabled(!text.trimmed.isEmpty)
+        .onDisappear { readingTask?.cancel() }
     }
 
     // MARK: Pieces
@@ -143,7 +146,17 @@ struct PasteRecipeTextView: View {
     private var screenshotReaderRow: some View {
         VStack(alignment: .leading, spacing: PQSpace.s) {
             if isReadingScreenshots {
-                PixelLoadingIndicator(label: "Reading your screenshots…")
+                HStack(spacing: PQSpace.m) {
+                    PixelLoadingIndicator(label: isStopping ? "Stopping…" : "Reading your screenshots…")
+                    Spacer(minLength: 0)
+                    Button("Stop") {
+                        isStopping = true
+                        readingTask?.cancel()
+                    }
+                    .buttonStyle(ChunkyButtonStyle(variant: .secondary, fullWidth: false))
+                    .disabled(isStopping)
+                    .accessibilityHint("Keeps the text read so far")
+                }
             } else {
                 PhotosPicker(
                     selection: $screenshotItems,
@@ -166,7 +179,7 @@ struct PasteRecipeTextView: View {
         }
         .onChange(of: screenshotItems) { _, items in
             guard !items.isEmpty else { return }
-            Task { await readScreenshots(items) }
+            readingTask = Task { await readScreenshots(items) }
         }
     }
 
@@ -216,27 +229,26 @@ struct PasteRecipeTextView: View {
     @MainActor
     private func readScreenshots(_ items: [PhotosPickerItem]) async {
         isReadingScreenshots = true
+        isStopping = false
         screenshotNote = nil
         errorMessage = nil
         defer {
             isReadingScreenshots = false
+            isStopping = false
+            readingTask = nil
             screenshotItems = []
         }
-        do {
-            var pages: [[ScreenshotTextLayout.Fragment]] = []
-            for item in items {
-                guard let data = try await item.loadTransferable(type: Data.self) else {
-                    throw ScreenshotReadError.unreadableImage
-                }
-                pages.append(try await screenshotReader.fragments(in: data))
-            }
-            let read = ScreenshotTextLayout.text(from: pages)
-            guard !read.isEmpty else { throw ScreenshotReadError.noText }
-            text = text.trimmed.isEmpty ? read : text.trimmed + "\n\n" + read
-            screenshotNote = "Read \(items.count == 1 ? "1 screenshot" : "\(items.count) screenshots"). Check the text above for misread words, then sort it."
-        } catch {
-            errorMessage = (error as? LocalizedError)?.errorDescription
-                ?? "Couldn't read those screenshots. \(error.friendlyMessage)"
+        let loaders: [@Sendable () async throws -> Data?] = items.map { item in
+            { try await item.loadTransferable(type: Data.self) }
+        }
+        let outcome = await ScreenshotBatchReader.read(loaders, with: screenshotReader)
+        if !outcome.text.isEmpty {
+            text = text.trimmed.isEmpty ? outcome.text : text.trimmed + "\n\n" + outcome.text
+            screenshotNote = ScreenshotBatchReader.note(for: outcome)
+            AccessibilityNotification.Announcement(screenshotNote ?? "").post()
+        } else if outcome.failedCount > 0 {
+            // Stopping before anything read needs no message; the cook chose that.
+            errorMessage = ScreenshotReadError.noText.errorDescription
         }
     }
 

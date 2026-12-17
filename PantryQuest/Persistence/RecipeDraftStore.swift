@@ -33,9 +33,47 @@ final class FileRecipeDraftStore: RecipeDraftStoring {
         self.directory = directory
     }
 
+    /// How many unreadable drafts are kept aside before the oldest is deleted.
+    static let keptUnreadableLimit = 3
+
     func load(key: String) -> StoredDraft? {
-        guard let data = try? Data(contentsOf: fileURL(for: key)) else { return nil }
-        return try? decoder.decode(StoredDraft.self, from: data)
+        let url = fileURL(for: key)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        if let stored = try? decoder.decode(StoredDraft.self, from: data) { return stored }
+        // A draft that no longer decodes (damaged file, or written by a newer version) is
+        // moved aside rather than left to be overwritten by the next autosave.
+        setAsideUnreadable(url, key: key)
+        return nil
+    }
+
+    /// Drafts that couldn't be read, newest first. Kept so the text can still be recovered.
+    func unreadableDrafts() -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil
+        )) ?? []
+        return files
+            .filter { $0.lastPathComponent.contains(".unreadable-") }
+            .sorted { Self.stamp(of: $0) > Self.stamp(of: $1) }
+    }
+
+    private static func stamp(of url: URL) -> Int {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let range = name.range(of: ".unreadable-") else { return 0 }
+        return Int(name[range.upperBound...]) ?? 0
+    }
+
+    private func setAsideUnreadable(_ url: URL, key: String) {
+        let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
+        let safe = key.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let target = directory.appending(path: "\(safe).unreadable-\(stamp).json", directoryHint: .notDirectory)
+        do {
+            try FileManager.default.moveItem(at: url, to: target)
+        } catch {
+            return
+        }
+        for old in unreadableDrafts().dropFirst(Self.keptUnreadableLimit) {
+            try? FileManager.default.removeItem(at: old)
+        }
     }
 
     func save(_ draft: StoredDraft, key: String) throws {
