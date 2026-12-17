@@ -63,12 +63,14 @@ struct TagChip: View {
 
 /// Marks data an importer guessed at, so the user knows to check it.
 struct UncertainBadge: View {
+    @ScaledMetric(relativeTo: .caption2) private var markSize: CGFloat = 14
+
     var body: some View {
         HStack(spacing: PQSpace.xs) {
             Text("?")
                 .font(PQFont.counter)
                 .foregroundStyle(PQColor.onAccent)
-                .frame(width: 14, height: 14)
+                .frame(minWidth: markSize, minHeight: markSize)
                 .background(PixelCornerShape(step: 1.5).fill(PQColor.gold))
             Text("Double-check")
                 .pqLabelStyle(PQFont.counter)

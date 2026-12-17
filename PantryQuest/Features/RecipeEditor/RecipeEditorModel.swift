@@ -86,15 +86,23 @@ final class RecipeEditorModel {
         }
     }
 
-    func saveDraftNow() {
+    /// Writes the draft to disk. Returns false only if writing failed, so "Keep as Draft"
+    /// never closes the editor on a draft that wasn't kept.
+    @discardableResult
+    func saveDraftNow() -> Bool {
         autosaveTask?.cancel()
         // Don't overwrite an older unsaved draft while its resume banner is still showing.
-        guard recoverableDraft == nil else { return }
+        guard recoverableDraft == nil else { return true }
         if isDirty {
-            try? draftStore.save(StoredDraft(draft: draft, savedAt: .now), key: draftKey)
+            do {
+                try draftStore.save(StoredDraft(draft: draft, savedAt: .now), key: draftKey)
+            } catch {
+                return false
+            }
         } else {
             draftStore.remove(key: draftKey)
         }
+        return true
     }
 
     func clearStoredDraft() {

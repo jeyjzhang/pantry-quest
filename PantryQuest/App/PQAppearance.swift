@@ -38,7 +38,7 @@ enum PQAppearance {
         for layout in [tabAppearance.stackedLayoutAppearance, tabAppearance.inlineLayoutAppearance, tabAppearance.compactInlineLayoutAppearance] {
             layout.normal.iconColor = PQUIColor.inkMuted
             layout.normal.titleTextAttributes = [.foregroundColor: PQUIColor.inkMuted, .font: itemFont]
-            layout.selected.iconColor = PQUIColor.pumpkin
+            layout.selected.iconColor = PQUIColor.selectedTab
             layout.selected.titleTextAttributes = [.foregroundColor: PQUIColor.ink, .font: itemFont]
         }
         let tabBar = UITabBar.appearance()

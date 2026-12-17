@@ -31,7 +31,7 @@ struct VisionScreenshotReader: ScreenshotTextReading {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 3000,
             ] as CFDictionary
-            guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
+            guard let source = ImageDownsampler.imageSource(for: imageData),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
             else { throw ScreenshotReadError.unreadableImage }
 

@@ -105,7 +105,7 @@ struct ShelvesView: View {
         do {
             try makeRepository(modelContext).reorderCollections(ordered)
         } catch {
-            errorMessage = "Couldn't save the new order. \(error.localizedDescription)"
+            errorMessage = "Couldn't save the new order. \(error.friendlyMessage)"
         }
     }
 
@@ -113,7 +113,7 @@ struct ShelvesView: View {
         do {
             try makeRepository(modelContext).delete(shelf)
         } catch {
-            errorMessage = "Couldn't delete the shelf. \(error.localizedDescription)"
+            errorMessage = "Couldn't delete the shelf. \(error.friendlyMessage)"
         }
     }
 }
@@ -172,6 +172,14 @@ enum ShelfEditorRoute: Identifiable {
 
 /// Name, color and icon for a new or existing shelf.
 struct ShelfEditorSheet: View {
+    /// "starEmpty" -> "star empty", so VoiceOver doesn't read sprite ids.
+    static func spokenName(_ name: String) -> String {
+        name.reduce(into: "") { text, ch in
+            if ch.isUppercase || (ch.isNumber && !(text.last?.isNumber ?? true)) { text += " " }
+            text += String(ch).lowercased()
+        }
+    }
+
     let route: ShelfEditorRoute
     var shelfCount = 0
 
@@ -234,7 +242,7 @@ struct ShelfEditorSheet: View {
                                         .frame(minWidth: PQMetrics.minTouchTarget, minHeight: PQMetrics.minTouchTarget)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(option.rawValue.capitalized)
+                                .accessibilityLabel(option.rawValue.capitalized + " color")
                                 .accessibilityAddTraits(accent == option ? .isSelected : [])
                             }
                         }
@@ -254,7 +262,7 @@ struct ShelfEditorSheet: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel(sprite.name)
+                                .accessibilityLabel(Self.spokenName(sprite.name))
                                 .accessibilityAddTraits(icon == sprite.name ? .isSelected : [])
                             }
                         }
@@ -312,7 +320,7 @@ struct ShelfEditorSheet: View {
             }
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.friendlyMessage
         }
     }
 }

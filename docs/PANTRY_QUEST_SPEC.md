@@ -224,8 +224,31 @@ Implementation notes: three tabs, each with its own `NavigationStack` and shared
 - [x] Checks: `catalog.py` rejects a keyword used by two dishes, and the tests check that every keyword typed alone picks its own dish. Signature keywords go through the same phrase rewrites as titles. Dish sprite names that clash with generic ones get a `Dish` suffix. The old generic layers still cover anything no dish names, and are tested on their own through `genericSprites`.
 - [ ] Weakest sprites to redraw sometime: picadillo, pancit, paratha, peking duck, kimchi, oysters, horchata, gazpacho, philly cheesesteak, pulled pork.
 
-### Phase 7 — Polish & hardening
-- [ ] Accessibility audit (VoiceOver rotor, AX sizes, contrast), licensed pixel font swap, image downsampling/caching, performance with 500+ recipes and 60-step recipes, empty/error/loading states reviewed.
+### Phase 7 — Polish & hardening ✅ (built 2026-12-16)
+- [x] **Accessibility.**
+  - Cooking mode reads each new step aloud and supports swipe up or down to change steps, with the actions on the step card.
+  - At large text the cooking title gets its own row, and the editor's time and servings rows stack.
+  - Contrast fixes: dark-mode cocoa text 3.8 → 5.1:1, selected tab icon 2.8 → 4.2:1, progress blocks 2.3 → 3.2:1.
+  - Fixed-size "?" and "!" marks scale with text. The tag chip has a 44pt tap target.
+  - Pantry result counts are announced. Shelf icons and colours have spoken names. Editor animations respect Reduce Motion.
+  - Checked at the largest accessibility text size in the simulator.
+- [x] **Images and performance.**
+  - Recipes keep a ~300px thumbnail plus a photo version. Cards never load the full photo, and covers render off the main thread with caches keyed by id and version.
+  - Search uses a stored, pre-folded search index, filters outside `body` with a 150ms debounce, and no longer loads relationships per keystroke.
+  - Sprite paths are cached per sprite. The sprite picker uses a keyword index, which made a cold pick about 6× faster.
+  - The editor decodes a small photo preview once, not on every keystroke.
+  - Schema goes 1.0 → 1.1 through a lightweight migration stage. It was checked against a real store from the previous build.
+  - Scale tests cover 500 recipes and a 60-step recipe.
+- [x] **Empty, error and loading states.**
+  - Raw system error text is replaced with plain language through `friendlyMessage`.
+  - "Keep as Draft" no longer closes if the draft couldn't be written.
+  - A failed save rolls back half-applied changes.
+  - A recipe or shelf deleted in another tab shows "This … was removed" instead of reading a deleted object.
+  - The cookbook-couldn't-open screen has Try Again and collapsed details.
+  - Cooking mode warns once if saving fails, and asks before leaving unsaved.
+  - Picking a new photo cancels an older one still loading. Odd HTTP statuses say "couldn't reach that site".
+- [x] Pixel font swap dropped: SF Rounded was kept for readability (see risks).
+- [ ] Later, if wanted: a Stop button for screenshot reading, keeping partial screenshot text, renaming unreadable drafts instead of dropping them, and a "New Shelf" button on the empty home shelf.
 
 ---
 

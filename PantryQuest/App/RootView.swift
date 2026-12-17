@@ -53,16 +53,30 @@ extension View {
 /// Shown if the cookbook store cannot be opened. Nothing is deleted automatically.
 struct StoreUnavailableView: View {
     let error: Error
+    var retry: () -> Void = {}
 
     var body: some View {
-        VStack(spacing: PQSpace.xl) {
-            PixelSprite(SpriteLibrary.cookbook, pixelSize: 6, label: "Closed cookbook")
-            ErrorBanner(
-                title: "Your cookbook couldn't open",
-                message: "Pantry Quest couldn't read its saved recipes. Your data has not been deleted. Try restarting the app. Details: \(error.localizedDescription)"
-            )
+        ScrollView {
+            VStack(spacing: PQSpace.xl) {
+                PixelSprite(SpriteLibrary.cookbook, pixelSize: 6, label: "Closed cookbook")
+                ErrorBanner(
+                    title: "Your cookbook couldn't open",
+                    message: "Pantry Quest couldn't read its saved recipes. Your data has not been deleted. Close other apps, then try again."
+                )
+                Button("Try Again", action: retry)
+                    .buttonStyle(ChunkyButtonStyle(variant: .primary))
+                DisclosureGroup("Details for support") {
+                    Text(String(describing: error))
+                        .font(PQFont.caption)
+                        .foregroundStyle(PQColor.inkMuted)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(PQFont.callout)
+                .tint(PQColor.ink)
+            }
+            .padding(PQSpace.xl)
         }
-        .padding(PQSpace.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PaperBackground())
     }

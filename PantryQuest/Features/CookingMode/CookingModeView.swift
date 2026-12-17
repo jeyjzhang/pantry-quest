@@ -19,6 +19,8 @@ struct CookingModeView: View {
     @State private var showsIngredients = false
     @State private var isFinishing = false
     @State private var errorMessage: String?
+    @State private var warnedAboutSaving = false
+    @State private var confirmsLeavingUnsaved = false
 
     init(recipe: Recipe, session: CookingSession) {
         self.recipe = recipe
@@ -56,6 +58,16 @@ struct CookingModeView: View {
         .sheet(isPresented: $showsIngredients) {
             CookingIngredientsDrawer(sections: recipe.orderedSections, checkedIDs: $checkedIDs)
         }
+        .confirmationDialog(
+            "Your place couldn't be saved",
+            isPresented: $confirmsLeavingUnsaved,
+            titleVisibility: .visible
+        ) {
+            Button("Leave Anyway", role: .destructive) { dismiss() }
+            Button("Keep Cooking", role: .cancel) {}
+        } message: {
+            Text("If you leave now, you'll start from step 1 next time.")
+        }
         .alert(
             "Something went wrong",
             isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
@@ -69,11 +81,13 @@ struct CookingModeView: View {
     // MARK: Pieces
 
     private var topBar: some View {
-        VStack(spacing: PQSpace.m) {
+        // At accessibility sizes the title gets its own row so it isn't squeezed to a sliver.
+        let largeText = dynamicTypeSize.isAccessibilitySize
+        return VStack(spacing: PQSpace.m) {
+            if largeText { title }
             HStack(spacing: PQSpace.m) {
                 Button {
-                    saveProgress()
-                    dismiss()
+                    if saveProgress(warn: false) { dismiss() } else { confirmsLeavingUnsaved = true }
                 } label: {
                     Text("Exit")
                         .padding(.horizontal, PQSpace.s)
@@ -81,14 +95,7 @@ struct CookingModeView: View {
                 .buttonStyle(ChunkyButtonStyle(variant: .secondary, fullWidth: false))
                 .accessibilityHint("Leaves cooking mode. Your place is saved.")
 
-                Text(recipe.title)
-                    .font(PQFont.heading)
-                    .foregroundStyle(PQColor.ink)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
+                if largeText { Spacer(minLength: 0) } else { title }
 
                 Button {
                     showsIngredients = true
@@ -116,11 +123,23 @@ struct CookingModeView: View {
         .padding(.bottom, PQSpace.m)
     }
 
+    private var title: some View {
+        Text(recipe.title)
+            .font(PQFont.heading)
+            .foregroundStyle(PQColor.ink)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private var stepPager: some View {
         TabView(selection: $stepIndex) {
             ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                 ScrollView {
-                    StepCard(number: index + 1, total: steps.count, step: step)
+                    StepCard(number: index + 1, total: steps.count, step: step, onNext: goNext, onBack: goBack)
                         .padding(.horizontal, PQSpace.l)
                         .padding(.vertical, PQSpace.s)
                 }
@@ -128,8 +147,6 @@ struct CookingModeView: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .accessibilityAction(named: "Next step") { goNext() }
-        .accessibilityAction(named: "Previous step") { goBack() }
     }
 
     private var bottomBar: some View {
@@ -156,6 +173,8 @@ struct CookingModeView: View {
             EmptyStateView(
                 title: "No steps yet",
                 message: "Add steps in the editor to cook along one at a time.",
+                actionTitle: "Back to Recipe",
+                action: { dismiss() },
                 art: { PixelSprite(SpriteLibrary.potSteamA, pixelSize: 5) }
             )
             Spacer()
@@ -180,13 +199,26 @@ struct CookingModeView: View {
 
     private func move(_ change: () -> Void) {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: PQMotion.quick), change)
+        // Paging doesn't move VoiceOver focus, so read the new step out.
+        let spoken = steps.isEmpty ? "" : isFinishing
+            ? "All steps done"
+            : "Step \(stepIndex + 1) of \(steps.count). \(steps[stepIndex].text)"
+        if !spoken.isEmpty { AccessibilityNotification.Announcement(spoken).post() }
     }
 
-    private func saveProgress() {
+    /// Saves the step and checkmarks. Warns once per session if saving keeps failing,
+    /// instead of an alert on every tap.
+    @discardableResult
+    private func saveProgress(warn: Bool = true) -> Bool {
         do {
             try makeRepository(modelContext).saveCookingProgress(session, stepIndex: stepIndex, checkedIngredientIDs: checkedIDs)
+            return true
         } catch {
-            errorMessage = "Couldn't save your place. \(error.localizedDescription)"
+            if warn, !warnedAboutSaving {
+                warnedAboutSaving = true
+                errorMessage = "Couldn't save your place. You can keep cooking; it just won't be remembered. \(error.friendlyMessage)"
+            }
+            return false
         }
     }
 
@@ -195,7 +227,7 @@ struct CookingModeView: View {
             try makeRepository(modelContext).finishCooking(session, markAsCooked: markAsCooked)
             dismiss()
         } catch {
-            errorMessage = "Couldn't finish cooking. \(error.localizedDescription)"
+            errorMessage = "Couldn't finish cooking. \(error.friendlyMessage)"
         }
     }
 }
@@ -205,6 +237,8 @@ private struct StepCard: View {
     let number: Int
     let total: Int
     let step: InstructionStep
+    var onNext: () -> Void = {}
+    var onBack: () -> Void = {}
 
     @ScaledMetric(relativeTo: .title) private var badgeSize: CGFloat = 44
 
@@ -231,6 +265,16 @@ private struct StepCard: View {
         .pixelPanel()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Step \(number) of \(total). \(step.text)" + (step.isUncertain ? ". Imported automatically, please double-check" : ""))
+        .accessibilityHint("Swipe up or down for the next or previous step.")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onNext()
+            case .decrement: onBack()
+            @unknown default: break
+            }
+        }
+        .accessibilityAction(named: "Next step", onNext)
+        .accessibilityAction(named: "Previous step", onBack)
     }
 }
 
@@ -252,7 +296,7 @@ private struct StepProgressBar: View {
                 HStack(spacing: gap) {
                     ForEach(0..<total, id: \.self) { index in
                         Rectangle()
-                            .fill(index < current ? PQColor.moss : PQColor.slotFill)
+                            .fill(index < current ? PQColor.progressFill : PQColor.slotFill)
                             .frame(width: width)
                     }
                 }

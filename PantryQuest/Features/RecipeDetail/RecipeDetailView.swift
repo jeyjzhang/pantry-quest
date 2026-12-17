@@ -21,6 +21,18 @@ struct RecipeDetailView: View {
     var body: some View {
         if wasDeleted {
             PaperBackground()
+        } else if recipe.isDeleted || recipe.modelContext == nil {
+            // Deleted from another tab while this screen stayed open: never read it.
+            EmptyStateView(
+                title: "This recipe was removed",
+                message: "It's no longer in your cookbook.",
+                actionTitle: "Back",
+                action: { dismiss() },
+                art: { PixelSprite(SpriteLibrary.cookbook, pixelSize: 5) }
+            )
+            .padding(PQSpace.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(PaperBackground())
         } else {
             content
         }
@@ -103,13 +115,15 @@ struct RecipeDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: PQSpace.m) {
             RecipeArtwork(recipe: recipe, spritePixelSize: 7, pixelGrid: .banner)
+                // The title right below says what this is; don't read "Pixel art of …" first.
+                .accessibilityHidden(true)
                 .frame(height: 200)
                 .frame(maxWidth: .infinity)
                 .clipShape(PixelCornerShape())
                 .padding(PQMetrics.borderWidth)
                 .pixelPanel(fill: PQColor.surface)
                 .overlay(alignment: .bottomTrailing) {
-                    if recipe.imageData != nil {
+                    if recipe.hasPhoto {
                         CoverStyleToggle()
                             .padding(PQSpace.m)
                     }
@@ -156,7 +170,7 @@ struct RecipeDetailView: View {
             dismiss()
         } catch {
             wasDeleted = false
-            errorMessage = "Couldn't delete the recipe. \(error.localizedDescription)"
+            errorMessage = "Couldn't delete the recipe. \(error.friendlyMessage)"
         }
     }
 
@@ -165,7 +179,7 @@ struct RecipeDetailView: View {
         do {
             activeCookingSession = try makeRepository(modelContext).cookingSession(for: recipe)
         } catch {
-            errorMessage = "Couldn't start cooking. \(error.localizedDescription)"
+            errorMessage = "Couldn't start cooking. \(error.friendlyMessage)"
         }
     }
 
@@ -175,7 +189,7 @@ struct RecipeDetailView: View {
             try makeRepository(modelContext).discardCookingProgress(for: recipe)
             startCooking()
         } catch {
-            errorMessage = "Couldn't start over. \(error.localizedDescription)"
+            errorMessage = "Couldn't start over. \(error.friendlyMessage)"
         }
     }
 
@@ -184,7 +198,7 @@ struct RecipeDetailView: View {
         do {
             try makeRepository(modelContext).setFavorite(!recipe.isFavorite, for: recipe)
         } catch {
-            errorMessage = "Couldn't update favorites. \(error.localizedDescription)"
+            errorMessage = "Couldn't update favorites. \(error.friendlyMessage)"
         }
     }
 }

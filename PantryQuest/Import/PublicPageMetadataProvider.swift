@@ -110,7 +110,8 @@ struct URLSessionFetcher: HTTPFetching {
         case 403, 429, 451: .blocked
         case 404, 410: .notFound
         case 500...: .serverError
-        default: .notAPage
+        // Odd statuses (400, 405…) mean the site turned the request away, not that it isn't a page.
+        default: .siteUnreachable
         }
     }
 

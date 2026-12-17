@@ -3,11 +3,11 @@ import SwiftUI
 
 @main
 struct PantryQuestApp: App {
-    private let launch: AppLaunch
+    @State private var launch: AppLaunch
 
     init() {
         PQAppearance.configure()
-        launch = AppLaunch.make()
+        _launch = State(initialValue: AppLaunch.make())
     }
 
     var body: some Scene {
@@ -19,7 +19,7 @@ struct PantryQuestApp: App {
                     .environment(\.recipeDraftStore, launch.draftStore)
                     .modelContainer(container)
             case .failure(let error):
-                StoreUnavailableView(error: error)
+                StoreUnavailableView(error: error, retry: { launch = AppLaunch.make() })
             }
         }
     }

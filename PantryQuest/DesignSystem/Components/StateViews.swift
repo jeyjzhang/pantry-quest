@@ -87,12 +87,14 @@ struct ErrorBanner: View {
     let title: String
     let message: String
 
+    @ScaledMetric(relativeTo: .headline) private var markSize: CGFloat = 28
+
     var body: some View {
         HStack(alignment: .top, spacing: PQSpace.m) {
             Text("!")
                 .font(PQFont.heading)
                 .foregroundStyle(PQColor.onBerry)
-                .frame(width: 28, height: 28)
+                .frame(minWidth: markSize, minHeight: markSize)
                 .background(PixelCornerShape(step: 2).fill(PQColor.berry))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: PQSpace.xs) {

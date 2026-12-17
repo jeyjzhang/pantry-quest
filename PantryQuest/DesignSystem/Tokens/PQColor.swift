@@ -14,13 +14,17 @@ enum PQUIColor {
     static let pumpkin = UIColor.pq(light: 0xD9792B, dark: 0xE8914A)
     static let berry = UIColor.pq(light: 0xA8434F, dark: 0xCF6B76)
     static let gold = UIColor.pq(light: 0xE8B84A, dark: 0xF0C960)
-    static let cocoa = UIColor.pq(light: 0x8B5A3C, dark: 0xA87252)
+    static let cocoa = UIColor.pq(light: 0x8B5A3C, dark: 0xB88060)
 
     /// Dark text that reads on every accent fill except berry in light mode.
     static let onAccent = UIColor.pq(light: 0x2A170E, dark: 0x2A170E)
-    /// Text on berry/cocoa: cream in light mode, dark in dark mode (berry lightens).
+    /// Text on berry/cocoa: cream in light mode, dark in dark mode (both fills lighten).
     static let onBerry = UIColor.pq(light: 0xFFF6E0, dark: 0x2A170E)
-    static let onCocoa = UIColor.pq(light: 0xFFF6E0, dark: 0xFFF6E0)
+    static let onCocoa = UIColor.pq(light: 0xFFF6E0, dark: 0x2A170E)
+    /// Filled progress blocks: darker than moss in light mode so they reach 3:1 against slots.
+    static let progressFill = UIColor.pq(light: 0x55763B, dark: 0x86AD63)
+    /// Selected tab icon: darker than pumpkin in light mode so it reaches 3:1 on the tab bar.
+    static let selectedTab = UIColor.pq(light: 0xB35C1A, dark: 0xE8914A)
 }
 
 /// Semantic colors for the cozy pixel-art design system.
@@ -37,6 +41,7 @@ enum PQColor {
     static let berry = Color(uiColor: PQUIColor.berry)
     static let gold = Color(uiColor: PQUIColor.gold)
     static let cocoa = Color(uiColor: PQUIColor.cocoa)
+    static let progressFill = Color(uiColor: PQUIColor.progressFill)
 
     static let onAccent = Color(uiColor: PQUIColor.onAccent)
     static let onBerry = Color(uiColor: PQUIColor.onBerry)

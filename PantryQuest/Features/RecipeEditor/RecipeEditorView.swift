@@ -37,6 +37,8 @@ struct RecipeEditorView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.recipeRepositoryFactory) private var makeRepository
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @Query(RecipeQueries.collections) private var collections: [RecipeCollection]
     @Query(sort: \Tag.name) private var knownTags: [Tag]
@@ -53,6 +55,10 @@ struct RecipeEditorView: View {
     @State private var isConfirmingDelete = false
     @State private var duplicateTitle: String?
     @State private var errorMessage: String?
+    /// A small decoded copy of the photo, made off the main thread when the photo changes
+    /// (decoding the full JPEG in body ran on every keystroke).
+    @State private var photoPreview: UIImage?
+    @State private var photoTask: Task<Void, Never>?
 
     init(model: RecipeEditorModel, onSaved: @escaping (Recipe) -> Void, onDeleteConfirmed: @escaping () -> Void) {
         _model = State(initialValue: model)
@@ -83,7 +89,7 @@ struct RecipeEditorView: View {
                             report: report,
                             remainingUncertain: model.draft.uncertainCount,
                             hasTitle: !model.draft.title.trimmed.isEmpty,
-                            onDismiss: { withAnimation { model.dismissImportReport() } }
+                            onDismiss: { withAnimation(reduceMotion ? nil : .default) { model.dismissImportReport() } }
                         )
                         .editorRow()
                     }
@@ -134,8 +140,11 @@ struct RecipeEditorView: View {
             .onChange(of: photoItem) { _, item in loadPhoto(item) }
             .confirmationDialog("Discard your changes?", isPresented: $isConfirmingCancel, titleVisibility: .visible) {
                 Button("Keep as Draft") {
-                    model.saveDraftNow()
-                    dismiss()
+                    if model.saveDraftNow() {
+                        dismiss()
+                    } else {
+                        errorMessage = "Couldn't keep this draft. Save the recipe, or keep editing and try again."
+                    }
                 }
                 Button("Discard Changes", role: .destructive) {
                     model.clearStoredDraft()
@@ -205,7 +214,7 @@ struct RecipeEditorView: View {
         Section {
             VStack(spacing: PQSpace.m) {
                 ZStack {
-                    if let data = model.draft.imageData, let image = UIImage(data: data) {
+                    if model.draft.imageData != nil, let image = photoPreview {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFill()
@@ -227,6 +236,12 @@ struct RecipeEditorView: View {
                 .frame(height: 170)
                 .frame(maxWidth: .infinity)
                 .clipShape(PixelCornerShape())
+                .task(id: model.draft.imageData) {
+                    guard let data = model.draft.imageData else { photoPreview = nil; return }
+                    photoPreview = await Task.detached(priority: .userInitiated) {
+                        ImageDownsampler.jpegData(from: data, maxPixelSize: 800).flatMap(UIImage.init(data:))
+                    }.value
+                }
 
                 HStack(spacing: PQSpace.m) {
                     let pickerTitle = model.draft.imageData == nil ? "Add Photo" : "Replace"
@@ -310,14 +325,14 @@ struct RecipeEditorView: View {
         Section {
             minutesField("Prep time", text: $model.draft.prepMinutesText, issue: .invalidPrepTime)
             minutesField("Cook time", text: $model.draft.cookMinutesText, issue: .invalidCookTime)
-            HStack {
+            labeledRow {
                 Text("Servings")
                     .font(PQFont.body)
                     .foregroundStyle(PQColor.ink)
-                Spacer()
+            } field: {
                 TextField("e.g. 4–6", text: $model.draft.servings)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 160)
+                    .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 160)
                     .cozyField()
                     .accessibilityLabel("Servings")
             }
@@ -327,25 +342,35 @@ struct RecipeEditorView: View {
         }
     }
 
+    /// Label and field side by side; stacked at accessibility text sizes so neither is crushed.
+    @ViewBuilder
+    private func labeledRow<Label: View, Field: View>(@ViewBuilder _ label: () -> Label, @ViewBuilder field: () -> Field) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: PQSpace.xs) { label(); field() }
+        } else {
+            HStack { label(); Spacer(); field() }
+        }
+    }
+
     private func minutesField(_ label: String, text: Binding<String>, issue: DraftIssue) -> some View {
         VStack(alignment: .leading, spacing: PQSpace.xs) {
-            HStack {
+            labeledRow {
                 Text(label)
                     .font(PQFont.body)
                     .foregroundStyle(PQColor.ink)
-                Spacer()
+            } field: {
                 HStack(spacing: PQSpace.xs) {
                     TextField("0", text: text)
                         .keyboardType(.numberPad)
                         .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 80)
+                        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? 160 : 80)
                         .cozyField()
+                        .accessibilityLabel("\(label) in minutes")
                     Text("min")
                         .font(PQFont.body)
                         .foregroundStyle(PQColor.inkMuted)
+                        .accessibilityHidden(true)
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(label) in minutes")
             }
             if model.issueIsVisible(issue) {
                 FieldMessage(text: issue.message)
@@ -482,7 +507,7 @@ struct RecipeEditorView: View {
     private var arrangeButton: some View {
         Button(editMode.isEditing ? "Done" : "Reorder") {
             focus = nil
-            withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+            withAnimation(reduceMotion ? nil : .default) { editMode = editMode.isEditing ? .inactive : .active }
         }
         .font(PQFont.label)
         .foregroundStyle(PQColor.ink)
@@ -717,7 +742,7 @@ struct RecipeEditorView: View {
             newShelfName = ""
             shelfError = nil
         } catch {
-            shelfError = error.localizedDescription
+            shelfError = error.friendlyMessage
         }
     }
 
@@ -725,8 +750,10 @@ struct RecipeEditorView: View {
         guard let item else { return }
         isLoadingPhoto = true
         photoError = nil
-        Task {
-            defer { isLoadingPhoto = false }
+        // A newer pick replaces an older one that is still loading.
+        photoTask?.cancel()
+        photoTask = Task {
+            defer { if !Task.isCancelled { isLoadingPhoto = false } }
             do {
                 guard let raw = try await item.loadTransferable(type: Data.self) else {
                     photoError = "That photo couldn't be opened. Try another one."
@@ -735,6 +762,7 @@ struct RecipeEditorView: View {
                 let resized = await Task.detached(priority: .userInitiated) {
                     ImageDownsampler.jpegData(from: raw)
                 }.value
+                guard !Task.isCancelled else { return }
                 guard let resized else {
                     photoError = "That file isn't a photo Pantry Quest can use."
                     return
@@ -769,7 +797,7 @@ struct RecipeEditorView: View {
             onSaved(saved)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.friendlyMessage
         }
     }
 }

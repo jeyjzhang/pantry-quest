@@ -236,7 +236,7 @@ struct PasteRecipeTextView: View {
             screenshotNote = "Read \(items.count == 1 ? "1 screenshot" : "\(items.count) screenshots"). Check the text above for misread words, then sort it."
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription
-                ?? "Couldn't read those screenshots. \(error.localizedDescription)"
+                ?? "Couldn't read those screenshots. \(error.friendlyMessage)"
         }
     }
 
@@ -257,7 +257,7 @@ struct PasteRecipeTextView: View {
                 onImport(imported)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.friendlyMessage
         }
     }
 }

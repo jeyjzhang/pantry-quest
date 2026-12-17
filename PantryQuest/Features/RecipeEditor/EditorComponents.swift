@@ -134,7 +134,7 @@ struct EditableTagChip: View {
             }
             .foregroundStyle(PQColor.ink)
             .padding(.horizontal, PQSpace.s)
-            .frame(minHeight: 36)
+            .frame(minHeight: PQMetrics.minTouchTarget)
             .background(PixelPanelBackground(fill: PQColor.surfaceSunken, showsShadow: false, showsHighlight: false))
             .contentShape(Rectangle())
         }
