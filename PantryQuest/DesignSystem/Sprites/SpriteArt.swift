@@ -6,13 +6,14 @@ struct SpriteArt: Hashable {
     let name: String
     let rows: [String]
 
-    var width: Int { rows.first?.count ?? 0 }
+    /// Rows use only ASCII palette letters, so the UTF-8 count is the pixel count (O(1)).
+    var width: Int { rows.first?.utf8.count ?? 0 }
     var height: Int { rows.count }
 
     /// True when every row is the same length (checked by unit tests).
     var isRectangular: Bool {
         let w = width
-        return rows.allSatisfy { $0.count == w }
+        return rows.allSatisfy { $0.count == w && $0.utf8.count == w }
     }
 
     /// Returns a copy with some palette characters swapped, e.g. an empty star.
@@ -72,23 +73,11 @@ struct PixelSprite: View {
     }
 
     var body: some View {
+        let layers = SpriteLayers.layers(for: art)
+        let scale = CGAffineTransform(scaleX: pixelSize, y: pixelSize)
         Canvas(rendersAsynchronously: false) { context, _ in
-            var paths: [Character: Path] = [:]
-            for (y, row) in art.rows.enumerated() {
-                for (x, key) in row.enumerated() where key != "." {
-                    let rect = CGRect(
-                        x: CGFloat(x) * pixelSize,
-                        y: CGFloat(y) * pixelSize,
-                        width: pixelSize,
-                        height: pixelSize
-                    )
-                    paths[key, default: Path()].addRect(rect)
-                }
-            }
-            for (key, path) in paths {
-                if let color = SpritePalette.color(for: key) {
-                    context.fill(path, with: .color(color))
-                }
+            for layer in layers {
+                context.fill(layer.path.applying(scale), with: .color(layer.color))
             }
         }
         .frame(width: CGFloat(art.width) * pixelSize, height: CGFloat(art.height) * pixelSize)
@@ -96,4 +85,40 @@ struct PixelSprite: View {
         .accessibilityLabel(label ?? "")
         .accessibilityAddTraits(label == nil ? [] : .isImage)
     }
+}
+
+/// Each sprite's pixels merged into one unit-scale path per colour, built once per
+/// sprite and scaled when drawn, so a redraw doesn't walk every character again.
+enum SpriteLayers {
+    struct Layer {
+        let color: Color
+        let path: Path
+    }
+
+    /// Main-thread only (sprites are drawn there); keyed by the whole sprite, since
+    /// recoloured copies can share a name.
+    @MainActor
+    static func layers(for art: SpriteArt) -> [Layer] {
+        if let cached = cache[art] { return cached }
+        let built = build(art)
+        cache[art] = built
+        return built
+    }
+
+    static func build(_ art: SpriteArt) -> [Layer] {
+        var paths: [UInt8: Path] = [:]
+        var order: [UInt8] = []
+        for (y, row) in art.rows.enumerated() {
+            for (x, key) in row.utf8.enumerated() where key != UInt8(ascii: ".") {
+                if paths[key] == nil { order.append(key) }
+                paths[key, default: Path()].addRect(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        return order.compactMap { key in
+            guard let color = SpritePalette.color(for: Character(Unicode.Scalar(key))), let path = paths[key] else { return nil }
+            return Layer(color: color, path: path)
+        }
+    }
+
+    @MainActor private static var cache: [SpriteArt: [Layer]] = [:]
 }

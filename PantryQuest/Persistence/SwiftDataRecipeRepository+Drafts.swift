@@ -20,36 +20,44 @@ extension SwiftDataRecipeRepository {
         let clean = draft.cleaned()
         let timestamp = now()
 
-        let recipe: Recipe
-        if let id = clean.recipeID, let existing = try self.recipe(withID: id) {
-            recipe = existing
-        } else {
-            recipe = Recipe(id: clean.recipeID ?? UUID(), title: clean.title, createdAt: timestamp)
-            context.insert(recipe)
+        do {
+            let recipe: Recipe
+            if let id = clean.recipeID, let existing = try self.recipe(withID: id) {
+                recipe = existing
+            } else {
+                recipe = Recipe(id: clean.recipeID ?? UUID(), title: clean.title, createdAt: timestamp)
+                context.insert(recipe)
+            }
+
+            recipe.title = clean.title
+            recipe.summary = clean.summary.nilIfBlank
+            // Only a changed photo rewrites the blob and thumbnail and bumps `imageVersion`.
+            recipe.setPhoto(clean.imageData)
+            recipe.prepMinutes = clean.prepMinutes
+            recipe.cookMinutes = clean.cookMinutes
+            recipe.servings = clean.servings.nilIfBlank
+            recipe.notes = clean.notes.nilIfBlank
+            recipe.status = clean.status
+            recipe.isFavorite = clean.isFavorite
+            recipe.originalImportText = clean.originalImportText?.nilIfBlank
+
+            applySource(from: clean, to: recipe, timestamp: timestamp)
+            applyIngredients(from: clean, to: recipe, timestamp: timestamp)
+            applySteps(from: clean, to: recipe, timestamp: timestamp)
+
+            let shelves = try allCollections()
+            recipe.collections = clean.collectionIDs.compactMap { id in shelves.first { $0.id == id } }
+            recipe.tags = try resolveTags(named: clean.tagNames, timestamp: timestamp)
+            recipe.refreshSearchIndex()
+
+            recipe.updatedAt = timestamp
+            try context.save()
+            return recipe
+        } catch {
+            // Never leave a half-applied draft in the context for a later save to write.
+            context.rollback()
+            throw error
         }
-
-        recipe.title = clean.title
-        recipe.summary = clean.summary.nilIfBlank
-        recipe.imageData = clean.imageData
-        recipe.prepMinutes = clean.prepMinutes
-        recipe.cookMinutes = clean.cookMinutes
-        recipe.servings = clean.servings.nilIfBlank
-        recipe.notes = clean.notes.nilIfBlank
-        recipe.status = clean.status
-        recipe.isFavorite = clean.isFavorite
-        recipe.originalImportText = clean.originalImportText?.nilIfBlank
-
-        applySource(from: clean, to: recipe, timestamp: timestamp)
-        applyIngredients(from: clean, to: recipe, timestamp: timestamp)
-        applySteps(from: clean, to: recipe, timestamp: timestamp)
-
-        let shelves = try allCollections()
-        recipe.collections = clean.collectionIDs.compactMap { id in shelves.first { $0.id == id } }
-        recipe.tags = try resolveTags(named: clean.tagNames, timestamp: timestamp)
-
-        recipe.updatedAt = timestamp
-        try context.save()
-        return recipe
     }
 
     // MARK: - Helpers

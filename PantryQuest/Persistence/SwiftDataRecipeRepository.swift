@@ -35,16 +35,17 @@ struct SwiftDataRecipeRepository: RecipeRepository {
     // MARK: Recipes
 
     func insert(_ recipe: Recipe) throws {
+        // The search index is built lazily: callers often attach ingredients after inserting.
         context.insert(recipe)
         recipe.updatedAt = now()
-        try context.save()
+        try saveOrRollback()
     }
 
     func setFavorite(_ isFavorite: Bool, for recipe: Recipe) throws {
         guard recipe.isFavorite != isFavorite else { return }
         recipe.isFavorite = isFavorite
         recipe.updatedAt = now()
-        try context.save()
+        try saveOrRollback()
     }
 
     func delete(_ recipe: Recipe) throws {
@@ -68,7 +69,7 @@ struct SwiftDataRecipeRepository: RecipeRepository {
         recipe.collections = []
         recipe.tags = []
         context.delete(recipe)
-        try context.save()
+        try saveOrRollback()
     }
 
     // MARK: Collections
@@ -85,7 +86,7 @@ struct SwiftDataRecipeRepository: RecipeRepository {
             createdAt: now()
         )
         context.insert(collection)
-        try context.save()
+        try saveOrRollback()
         return collection
     }
 
@@ -93,7 +94,7 @@ struct SwiftDataRecipeRepository: RecipeRepository {
         let trimmed = try validatedCollectionName(name, excluding: collection)
         collection.name = trimmed
         collection.updatedAt = now()
-        try context.save()
+        try saveOrRollback()
     }
 
     func update(_ collection: RecipeCollection, name: String, colorToken: String, iconToken: String) throws {
@@ -102,7 +103,7 @@ struct SwiftDataRecipeRepository: RecipeRepository {
         collection.colorToken = colorToken
         collection.iconToken = iconToken
         collection.updatedAt = now()
-        try context.save()
+        try saveOrRollback()
     }
 
     func reorderCollections(_ ordered: [RecipeCollection]) throws {
@@ -111,7 +112,7 @@ struct SwiftDataRecipeRepository: RecipeRepository {
             collection.sortIndex = index
             collection.updatedAt = timestamp
         }
-        try context.save()
+        try saveOrRollback()
     }
 
     func setRecipes(_ recipes: [Recipe], on collection: RecipeCollection) throws {
@@ -125,7 +126,7 @@ struct SwiftDataRecipeRepository: RecipeRepository {
         for recipe in recipes where !currentIDs.contains(recipe.id) { recipe.updatedAt = timestamp }
         collection.recipes = recipes
         collection.updatedAt = timestamp
-        try context.save()
+        try saveOrRollback()
     }
 
     func delete(_ collection: RecipeCollection) throws {
@@ -138,10 +139,34 @@ struct SwiftDataRecipeRepository: RecipeRepository {
             recipe.updatedAt = timestamp
         }
         context.delete(collection)
-        try context.save()
+        try saveOrRollback()
     }
 
     // MARK: Helpers
+
+    /// Saves, or on failure throws away every unsaved change so the context never
+    /// keeps half-applied edits that a later, unrelated save would write.
+    func saveOrRollback() throws {
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    /// Builds missing or stale search indexes and photo-state markers for older
+    /// recipes, then saves once. Doesn't touch `updatedAt`: this isn't an edit.
+    /// Thumbnails for older photos are made lazily by `RecipeArtwork` instead, off the main thread.
+    @discardableResult
+    func refreshSearchIndexes(_ recipes: [Recipe]) throws -> Int {
+        var changed = 0
+        for recipe in recipes where !recipe.isDeleted && !recipe.hasCurrentSearchIndex {
+            if recipe.refreshSearchIndex() { changed += 1 }
+        }
+        if changed > 0 { try saveOrRollback() }
+        return changed
+    }
 
     private func validatedCollectionName(_ name: String, excluding: RecipeCollection?) throws -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

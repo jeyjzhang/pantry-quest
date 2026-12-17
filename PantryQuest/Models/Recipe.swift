@@ -13,7 +13,18 @@ final class Recipe {
 
     var title: String = ""
     var summary: String?
+    /// The full photo (~1600px JPEG), stored outside the database. Read it only where
+    /// the full size is needed (editor, detail header); covers use `thumbnailData`.
     @Attribute(.externalStorage) var imageData: Data?
+    /// A ~300px JPEG of the photo for cards and covers, kept inline so lists never touch
+    /// the external blob. nil when there is no photo (or it hasn't been generated yet).
+    var thumbnailData: Data?
+    /// Bumped whenever the photo changes; caches key on it. 0 means a recipe saved before
+    /// thumbnails existed, whose photo state hasn't been checked yet.
+    var imageVersion: Int = 0
+    /// Folded, denormalized text for library search (title, ingredients, tags, notes,
+    /// summary), written on save. Empty until built. See `RecipeSearchIndex`.
+    var searchIndex: String = ""
     var prepMinutes: Int?
     var cookMinutes: Int?
     /// Free text so ranges like "4–6" or "1 loaf" are preserved exactly.
@@ -104,6 +115,20 @@ extension Recipe {
         case (nil, nil): nil
         default: (prepMinutes ?? 0) + (cookMinutes ?? 0)
         }
+    }
+
+    /// Cheap "is there a photo?" check that never loads the external `imageData` blob
+    /// once the recipe's photo state is known (always true after a save or a cover render).
+    var hasPhoto: Bool {
+        if thumbnailData != nil { return true }
+        guard imageVersion == 0 else { return false }
+        // A recipe saved before thumbnails existed: look once.
+        return imageData != nil
+    }
+
+    /// True when the photo state must be checked (and a thumbnail generated) once.
+    var needsPhotoBackfill: Bool {
+        imageVersion == 0 && thumbnailData == nil
     }
 
     var hasUncertainContent: Bool {

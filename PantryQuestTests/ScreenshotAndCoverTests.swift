@@ -164,7 +164,9 @@ final class PixelArtCoverTests: XCTestCase {
         }
         let cache = PixelArtCache()
         let id = UUID()
-        let first = try XCTUnwrap(cache.cover(for: id, imageData: data))
-        XCTAssertTrue(first === cache.cover(for: id, imageData: data))
+        let first = try XCTUnwrap(cache.cover(for: id, imageVersion: 1, imageData: data))
+        XCTAssertTrue(first === cache.cover(for: id, imageVersion: 1, imageData: Data()), "Hits never read the photo")
+        XCTAssertTrue(first === cache.cached(recipeID: id, imageVersion: 1, grid: .card) ?? nil)
+        XCTAssertNil(cache.cached(recipeID: id, imageVersion: 2, grid: .card), "A new photo version misses")
     }
 }

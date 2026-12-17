@@ -17,7 +17,8 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 
 /// Search text, filters and sort for the Pantry library. A plain value: views
 /// hold it in state, and `apply(to:)` runs in memory over the fetched recipes
-/// (fine at cookbook scale; SwiftData predicates can't search relationships well on iOS 17).
+/// (SwiftData predicates can't search relationships well on iOS 17). Search reads each
+/// recipe's denormalized `searchIndex`, so it doesn't fault ingredients or tags.
 struct RecipeLibraryFilter: Equatable {
     var searchText = ""
     var shelfID: UUID?
@@ -64,7 +65,7 @@ struct RecipeLibraryFilter: Equatable {
             if favoritesOnly, !recipe.isFavorite { continue }
             if let status, recipe.status != status { continue }
             if let shelfID, !(recipe.collections ?? []).contains(where: { $0.id == shelfID }) { continue }
-            if let tagName, !(recipe.tags ?? []).contains(where: { $0.normalizedName == tagName }) { continue }
+            if let tagName, !RecipeSearchIndex.containsTag(tagName, in: recipe.currentSearchIndex) { continue }
             if terms.isEmpty {
                 results.append(Result(recipe: recipe, matchNote: nil))
             } else if let note = Self.match(terms, in: recipe) {
@@ -76,36 +77,30 @@ struct RecipeLibraryFilter: Equatable {
 
     // MARK: Matching
 
-    private struct Field {
-        let label: String?
-        let text: String
-        let folded: String
+    /// nil when some term isn't found; "" when the title explains the match; otherwise a short note.
+    /// Reads the recipe's stored `searchIndex`, so no relationship is faulted (a missing or stale
+    /// index is built on the spot, once per call, for recipes saved before it existed).
+    static func match(_ terms: [String], in recipe: Recipe) -> String? {
+        match(terms, inIndex: recipe.currentSearchIndex)
     }
 
-    /// nil when some term isn't found; "" when the title explains the match; otherwise a short note.
-    static func match(_ terms: [String], in recipe: Recipe) -> String? {
-        var fields: [Field] = [Field(label: nil, text: recipe.title, folded: fold(recipe.title))]
-        for section in recipe.orderedSections {
-            for ingredient in section.orderedIngredients {
-                fields.append(Field(label: "Ingredient", text: ingredient.name, folded: fold(ingredient.name)))
-            }
-        }
-        for tag in recipe.sortedTags {
-            fields.append(Field(label: "Tag", text: "#\(tag.name)", folded: tag.normalizedName))
-        }
-        if let notes = recipe.notes, !notes.isEmpty {
-            fields.append(Field(label: "Notes", text: notes, folded: fold(notes)))
-        }
-        if let summary = recipe.summary, !summary.isEmpty {
-            fields.append(Field(label: "Description", text: summary, folded: fold(summary)))
-        }
+    /// The same match over a `RecipeSearchIndex` string.
+    static func match(_ terms: [String], inIndex index: String) -> String? {
+        // Cheap reject first: most recipes miss some term entirely.
+        for term in terms where !index.contains(term) { return nil }
+        guard RecipeSearchIndex.isCurrent(index) else { return nil }
 
         var notes: [String] = []
         for term in terms {
-            guard let field = fields.first(where: { $0.folded.contains(term) }) else { return nil }
-            guard let label = field.label else { continue }
-            let shown = label == "Notes" || label == "Description" ? label.lowercased() : field.text
-            let note = label == "Notes" || label == "Description" ? "Mentioned in \(shown)" : "\(label): \(shown)"
+            guard let field = RecipeSearchIndex.firstField(containing: term, in: index) else { return nil }
+            let note: String
+            switch field.kind {
+            case .title: continue
+            case .ingredient: note = "Ingredient: \(field.display)"
+            case .tag: note = "Tag: \(field.display)"
+            case .notes: note = "Mentioned in notes"
+            case .summary: note = "Mentioned in description"
+            }
             if !notes.contains(note) { notes.append(note) }
         }
         return notes.prefix(2).joined(separator: " · ")
@@ -117,19 +112,25 @@ struct RecipeLibraryFilter: Equatable {
 
     // MARK: Sorting
 
+    /// Reads each sort key once (model property reads aren't free), then sorts.
     private func sorted(_ results: [Result]) -> [Result] {
-        let byTitle: (Result, Result) -> Bool = {
-            $0.recipe.title.localizedCaseInsensitiveCompare($1.recipe.title) == .orderedAscending
+        let titles = results.map(\.recipe.title)
+        let byTitle: (Int, Int) -> Bool = {
+            titles[$0].localizedCaseInsensitiveCompare(titles[$1]) == .orderedAscending
         }
+        let order: [Int]
+        let indices = Array(results.indices)
         switch sort {
         case .recent:
-            return results.sorted { $0.recipe.createdAt != $1.recipe.createdAt ? $0.recipe.createdAt > $1.recipe.createdAt : byTitle($0, $1) }
+            let created = results.map(\.recipe.createdAt)
+            order = indices.sorted { created[$0] != created[$1] ? created[$0] > created[$1] : byTitle($0, $1) }
         case .alphabetical:
-            return results.sorted(by: byTitle)
+            order = indices.sorted(by: byTitle)
         case .recentlyCooked:
             // Cooked recipes first, newest first; never-cooked ones after, A to Z.
-            return results.sorted { a, b in
-                switch (a.recipe.lastCookedAt, b.recipe.lastCookedAt) {
+            let cooked = results.map(\.recipe.lastCookedAt)
+            order = indices.sorted { a, b in
+                switch (cooked[a], cooked[b]) {
                 case let (x?, y?): x != y ? x > y : byTitle(a, b)
                 case (.some, nil): true
                 case (nil, .some): false
@@ -137,5 +138,6 @@ struct RecipeLibraryFilter: Equatable {
                 }
             }
         }
+        return order.map { results[$0] }
     }
 }

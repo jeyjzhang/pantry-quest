@@ -35,7 +35,7 @@ enum PixelArtRenderer {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 256,
         ] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard let source = ImageDownsampler.imageSource(for: data) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     }
 
@@ -140,21 +140,81 @@ enum PixelArtRenderer {
     }
 }
 
-/// Keeps rendered covers so scrolling doesn't redo the work.
+/// Keeps rendered covers so scrolling doesn't redo the work. Keyed by recipe id,
+/// `Recipe.imageVersion` and grid, so a changed photo gets a new cover without the
+/// photo bytes ever being hashed. Failed renders are remembered too. Thread-safe:
+/// render off the main thread and read hits from anywhere.
 final class PixelArtCache: @unchecked Sendable {
     static let shared = PixelArtCache()
-    private let cache = NSCache<NSString, UIImage>()
+    private let cache = CoverImageCache(countLimit: 300)
 
-    init() { cache.countLimit = 300 }
+    static func key(recipeID: UUID, imageVersion: Int, grid: PixelArtRenderer.Grid) -> String {
+        "\(recipeID.uuidString)-v\(imageVersion)-\(grid)"
+    }
 
-    /// Keyed by recipe and photo identity, so a changed photo gets a new cover.
-    func cover(for recipeID: UUID, imageData: Data, grid: PixelArtRenderer.Grid = .card) -> UIImage? {
-        let key = "\(recipeID.uuidString)-\(grid)-\(imageData.count)-\(imageData.prefix(64).hashValue)-\(imageData.suffix(64).hashValue)" as NSString
-        if let cached = cache.object(forKey: key) { return cached }
-        guard let image = PixelArtRenderer.render(imageData, grid: grid) else { return nil }
-        cache.setObject(image, forKey: key)
+    /// A finished lookup without rendering: `.some(nil)` means the photo couldn't be rendered.
+    func cached(recipeID: UUID, imageVersion: Int, grid: PixelArtRenderer.Grid = .card) -> UIImage?? {
+        cache.lookup(Self.key(recipeID: recipeID, imageVersion: imageVersion, grid: grid))
+    }
+
+    /// Returns the cached cover, or renders and caches it. Call off the main thread on a miss.
+    func cover(for recipeID: UUID, imageVersion: Int, imageData: Data, grid: PixelArtRenderer.Grid = .card) -> UIImage? {
+        let key = Self.key(recipeID: recipeID, imageVersion: imageVersion, grid: grid)
+        if let hit = cache.lookup(key) { return hit }
+        let image = PixelArtRenderer.render(imageData, grid: grid)
+        cache.store(image, for: key)
         return image
     }
+}
+
+/// Decoded photos for the plain-photo cover style, ready to draw (decoded off the
+/// main thread with `preparingForDisplay`). Same keys and negative caching as `PixelArtCache`.
+final class PhotoCoverCache: @unchecked Sendable {
+    static let shared = PhotoCoverCache()
+    private let cache = CoverImageCache(countLimit: 120)
+
+    static func key(recipeID: UUID, imageVersion: Int, maxPixelSize: Int) -> String {
+        "\(recipeID.uuidString)-v\(imageVersion)-\(maxPixelSize)"
+    }
+
+    func cached(recipeID: UUID, imageVersion: Int, maxPixelSize: Int) -> UIImage?? {
+        cache.lookup(Self.key(recipeID: recipeID, imageVersion: imageVersion, maxPixelSize: maxPixelSize))
+    }
+
+    /// Returns the cached photo, or decodes (and downsamples to `maxPixelSize`) and caches it.
+    func image(for recipeID: UUID, imageVersion: Int, imageData: Data, maxPixelSize: Int) -> UIImage? {
+        let key = Self.key(recipeID: recipeID, imageVersion: imageVersion, maxPixelSize: maxPixelSize)
+        if let hit = cache.lookup(key) { return hit }
+        let image = ImageDownsampler.cgImage(from: imageData, maxPixelSize: maxPixelSize)
+            .map { UIImage(cgImage: $0) }
+            .map { $0.preparingForDisplay() ?? $0 }
+        cache.store(image, for: key)
+        return image
+    }
+}
+
+/// An `NSCache` of images that also remembers failures.
+final class CoverImageCache: @unchecked Sendable {
+    private final class Entry {
+        let image: UIImage?
+        init(_ image: UIImage?) { self.image = image }
+    }
+
+    private let cache = NSCache<NSString, Entry>()
+
+    init(countLimit: Int) { cache.countLimit = countLimit }
+
+    /// nil on a miss; `.some(nil)` for a remembered failure.
+    func lookup(_ key: String) -> UIImage?? {
+        guard let entry = cache.object(forKey: key as NSString) else { return nil }
+        return .some(entry.image)
+    }
+
+    func store(_ image: UIImage?, for key: String) {
+        cache.setObject(Entry(image), forKey: key as NSString)
+    }
+
+    func removeAll() { cache.removeAllObjects() }
 }
 
 /// How recipe photos are shown on covers. Stored in user defaults.

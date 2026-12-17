@@ -18,9 +18,30 @@ struct CollectionDetailView: View {
     var body: some View {
         if wasDeleted {
             PaperBackground()
+        } else if collection.isDeleted || collection.modelContext == nil {
+            // Deleted elsewhere (another screen, or sync): never read the dead model.
+            removedState
         } else {
             content
         }
+    }
+
+    private var removedState: some View {
+        ScrollView {
+            EmptyStateView(
+                title: "This shelf was removed",
+                message: "Its recipes are still in your Pantry.",
+                actionTitle: "Back",
+                action: { dismiss() }
+            ) {
+                PixelSprite(SpriteLibrary.jar, pixelSize: 5)
+            }
+            .padding(PQSpace.l)
+            .pixelPanel()
+            .padding(PQSpace.l)
+        }
+        .background(PaperBackground())
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var content: some View {
@@ -62,7 +83,7 @@ struct CollectionDetailView: View {
                     .padding(PQSpace.l)
                     .pixelPanel()
                 } else {
-                    VStack(spacing: PQSpace.m) {
+                    LazyVStack(spacing: PQSpace.m) {
                         ForEach(recipes) { recipe in
                             NavigationLink(value: recipe) { RecipeRowCard(recipe: recipe) }
                                 .buttonStyle(PressableCardStyle())
@@ -117,7 +138,7 @@ struct CollectionDetailView: View {
             dismiss()
         } catch {
             wasDeleted = false
-            errorMessage = "Couldn't delete the shelf. \(error.localizedDescription)"
+            errorMessage = "Couldn't delete the shelf. \(error.friendlyMessage)"
         }
     }
 }
@@ -207,7 +228,7 @@ private struct ShelfRecipePicker: View {
             try makeRepository(modelContext).setRecipes(recipes.filter { selected.contains($0.id) }, on: collection)
             dismiss()
         } catch {
-            errorMessage = "Couldn't update the shelf. \(error.localizedDescription)"
+            errorMessage = "Couldn't update the shelf. \(error.friendlyMessage)"
         }
     }
 }

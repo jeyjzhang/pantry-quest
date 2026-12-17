@@ -12,10 +12,14 @@ struct InstructionListView: View {
                 .font(PQFont.callout)
                 .foregroundStyle(PQColor.inkMuted)
         } else {
+            // Step numbers looked up once per render instead of re-enumerating rows.
+            let numbers = Dictionary(steps.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { first, _ in first })
+            let total = steps.count
             VStack(alignment: .leading, spacing: PQSpace.l) {
-                ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                ForEach(steps) { step in
+                    let number = numbers[step.id] ?? 0
                     HStack(alignment: .top, spacing: PQSpace.m) {
-                        Text("\(index + 1)")
+                        Text("\(number)")
                             .font(PQFont.heading)
                             .monospacedDigit()
                             .foregroundStyle(PQColor.onAccent)
@@ -35,7 +39,7 @@ struct InstructionListView: View {
                         Spacer(minLength: 0)
                     }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Step \(index + 1) of \(steps.count). \(step.text)" + (step.isUncertain ? ". Imported automatically, please double-check" : ""))
+                    .accessibilityLabel("Step \(number) of \(total). \(step.text)" + (step.isUncertain ? ". Imported automatically, please double-check" : ""))
                 }
             }
         }

@@ -6,23 +6,32 @@ struct IngredientChecklistView: View {
     let sections: [IngredientSection]
     @Binding var checkedIDs: Set<UUID>
 
+    /// A section with its ingredients sorted once per render.
+    private struct SortedSection: Identifiable {
+        let section: IngredientSection
+        let ingredients: [Ingredient]
+        var id: UUID { section.id }
+    }
+
     var body: some View {
-        let nonEmpty = sections.filter { !$0.orderedIngredients.isEmpty }
+        let nonEmpty = sections
+            .map { SortedSection(section: $0, ingredients: $0.orderedIngredients) }
+            .filter { !$0.ingredients.isEmpty }
         if nonEmpty.isEmpty {
             Text("No ingredients listed yet.")
                 .font(PQFont.callout)
                 .foregroundStyle(PQColor.inkMuted)
         } else {
             VStack(alignment: .leading, spacing: PQSpace.l) {
-                ForEach(nonEmpty) { section in
+                ForEach(nonEmpty) { sorted in
                     VStack(alignment: .leading, spacing: PQSpace.s) {
-                        if let title = section.displayTitle {
+                        if let title = sorted.section.displayTitle {
                             Text(title)
                                 .pqHeadingStyle()
                                 .foregroundStyle(PQColor.ink)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        ForEach(section.orderedIngredients) { ingredient in
+                        ForEach(sorted.ingredients) { ingredient in
                             IngredientRow(
                                 ingredient: ingredient,
                                 isChecked: checkedIDs.contains(ingredient.id),

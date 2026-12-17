@@ -10,13 +10,35 @@ struct PantryLibraryView: View {
     @Query(sort: \Tag.name) private var tags: [Tag]
 
     @AppStorage("pq.librarySort") private var sort: LibrarySort = .recent
+    @Environment(\.modelContext) private var modelContext
     @State private var filter = RecipeLibraryFilter()
     @State private var isAdding = false
+    /// Filtered and sorted outside `body`; nil until the first pass finishes.
+    @State private var computed: [RecipeLibraryFilter.Result]?
+    /// The search text the current results were computed for, to debounce only typing.
+    @State private var appliedSearchText = ""
+
+    /// Everything the results depend on. Recipe stamps are plain scalar reads, so building
+    /// this in `body` is cheap; any edit (which bumps `updatedAt`), insert or delete changes it.
+    private struct ResultsKey: Equatable {
+        var filter: RecipeLibraryFilter
+        var stamps: [RecipeStamp]
+    }
+
+    private struct RecipeStamp: Equatable {
+        let id: PersistentIdentifier
+        let updatedAt: Date
+    }
 
     var body: some View {
         var current = filter
         current.sort = sort
-        let results = current.apply(to: recipes)
+        let key = ResultsKey(
+            filter: current,
+            stamps: recipes.map { RecipeStamp(id: $0.persistentModelID, updatedAt: $0.updatedAt) }
+        )
+        // A recipe deleted elsewhere may linger until the next pass; never read it.
+        let results = (computed ?? []).filter { !$0.recipe.isDeleted && $0.recipe.modelContext != nil }
 
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: PQSpace.m) {
@@ -36,6 +58,8 @@ struct PantryLibraryView: View {
                     }
                     .padding(PQSpace.l)
                     .pixelPanel()
+                } else if computed == nil {
+                    EmptyView()
                 } else if results.isEmpty {
                     EmptyStateView(
                         title: "Nothing matches",
@@ -95,10 +119,30 @@ struct PantryLibraryView: View {
                 }
             )
         }
+        .task(id: key) { await recompute(key) }
+        .onChange(of: computed?.count) { old, new in
+            // Announce changes VoiceOver users can't see; not the first fill on appear.
+            guard old != nil, let count = new else { return }
+            AccessibilityNotification.Announcement(count == 1 ? "1 recipe" : "\(count) recipes").post()
+        }
         .onChange(of: shelves.map(\.id)) { _, ids in
             // A deleted shelf can't stay selected.
             if let id = filter.shelfID, !ids.contains(id) { filter.shelfID = nil }
         }
+    }
+
+    /// Filters off the render path. Typing is debounced; other changes apply at once.
+    @MainActor
+    private func recompute(_ key: ResultsKey) async {
+        if key.filter.searchText != appliedSearchText, computed != nil {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+        }
+        // Older recipes get their search index once; saving doesn't change `updatedAt`.
+        _ = try? SwiftDataRecipeRepository(context: modelContext).refreshSearchIndexes(recipes)
+        guard !Task.isCancelled else { return }
+        computed = key.filter.apply(to: recipes)
+        appliedSearchText = key.filter.searchText
     }
 
     /// Only tags that are on at least one recipe.
@@ -112,7 +156,6 @@ struct PantryLibraryView: View {
             : (count == 1 ? "1 recipe" : "\(count) recipes"))
             .font(PQFont.footnote)
             .foregroundStyle(PQColor.inkMuted)
-            .accessibilityAddTraits(.updatesFrequently)
     }
 
     private var noMatchMessage: String {

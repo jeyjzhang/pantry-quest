@@ -18,14 +18,14 @@ extension SwiftDataRecipeRepository {
                 session.currentStepIndex = Self.clampedStep(session.currentStepIndex, in: recipe)
                 session.checkedIngredientIDs = session.checkedIngredientIDs.intersection(Self.ingredientIDs(of: recipe))
             }
-            try context.save()
+            try saveOrRollback()
             return session
         }
         let session = CookingSession(createdAt: timestamp)
         context.insert(session)
         session.recipe = recipe
         recipe.cookingSession = session
-        try context.save()
+        try saveOrRollback()
         return session
     }
 
@@ -37,7 +37,7 @@ extension SwiftDataRecipeRepository {
         session.currentStepIndex = step
         session.checkedIngredientIDs = checks
         session.updatedAt = now()
-        try context.save()
+        try saveOrRollback()
     }
 
     func finishCooking(_ session: CookingSession, markAsCooked: Bool) throws {
@@ -50,14 +50,14 @@ extension SwiftDataRecipeRepository {
             if recipe.status == .wantToTry { recipe.status = .cooked }
             recipe.updatedAt = timestamp
         }
-        try context.save()
+        try saveOrRollback()
     }
 
     func discardCookingProgress(for recipe: Recipe) throws {
         guard let session = recipe.cookingSession else { return }
         recipe.cookingSession = nil
         context.delete(session)
-        try context.save()
+        try saveOrRollback()
     }
 
     private static func clampedStep(_ index: Int, in recipe: Recipe) -> Int {

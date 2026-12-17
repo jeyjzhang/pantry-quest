@@ -253,13 +253,13 @@ enum RecipeSpritePicker {
         // 0. A dish with its own sprite becomes the whole cover. The title's main part beats
         //    "with …", which beats the tags; within a part the dish named last wins
         //    ("Kimchi Fried Rice" is fried rice).
-        let signatures = useSignatures ? matches(signatureRules, in: heading) : []
+        let signatures = useSignatures ? matches(Indexes.signature, in: heading) : []
         if let best = signatures.min(by: { a, b in
             segment(a.position) != segment(b.position) ? segment(a.position) < segment(b.position) : a.end > b.end
         }) {
             return ([best.rule.sprite], .signature)
         }
-        let hits = matches(dishRules + ingredientRules + stapleRules, in: heading).sorted { a, b in
+        let hits = matches(Indexes.heading, in: heading).sorted { a, b in
             if segment(a.position) != segment(b.position) { return segment(a.position) < segment(b.position) }
             if a.rule.kind != b.rule.kind { return a.rule.kind.rawValue < b.rule.kind.rawValue }
             // The dish is usually named last ("Chicken Noodle *Soup*"); ingredients read in order.
@@ -269,7 +269,7 @@ enum RecipeSpritePicker {
 
         // 2. Ingredients: main ones first, staples only if there's room.
         let lines = input.ingredients.map(normalize)
-        for rules in [ingredientRules, stapleRules] {
+        for rules in [Indexes.ingredient, Indexes.staple] {
             for line in lines {
                 for hit in matches(rules, in: line).sorted(by: { $0.position < $1.position }) {
                     add(hit.rule.sprite)
@@ -279,10 +279,10 @@ enum RecipeSpritePicker {
         if !picked.isEmpty { return (picked, .titleOrIngredients) }
 
         // 3. Cuisine or occasion in the title or tags.
-        if let sprite = earliest(cuisineRules, in: heading) { return ([sprite], .cuisine) }
+        if let sprite = earliest(Indexes.cuisine, in: heading) { return ([sprite], .cuisine) }
 
         // 4. Cooking method in the steps.
-        if let sprite = earliest(methodRules, in: normalize(input.steps.joined(separator: " | "))) {
+        if let sprite = earliest(Indexes.method, in: normalize(input.steps.joined(separator: " | "))) {
             return ([sprite], .method)
         }
 
@@ -290,7 +290,7 @@ enum RecipeSpritePicker {
         return ([L.cloche], .coveredDish)
     }
 
-    private static func earliest(_ rules: [Rule], in text: String) -> SpriteArt? {
+    private static func earliest(_ rules: RuleIndex, in text: String) -> SpriteArt? {
         matches(rules, in: text).min { $0.position < $1.position }?.rule.sprite
     }
 
@@ -305,9 +305,11 @@ enum RecipeSpritePicker {
     /// not bread; "goat cheese" isn't goat). A dish name never hides a main ingredient inside
     /// it, so "crab cakes" keeps the crab and "fried chicken" keeps the chicken.
     static func matches(_ rules: [Rule], in text: String) -> [Hit] {
-        let hits = rules.compactMap { rule in
-            firstMatch(of: rule.keywords, in: text).map { Hit(rule: rule, position: $0.position, length: $0.length) }
-        }
+        matches(RuleIndex(rules), in: text)
+    }
+
+    static func matches(_ index: RuleIndex, in text: String) -> [Hit] {
+        let hits = index.firstMatches(in: text).map { Hit(rule: index.rules[$0.rule], position: $0.position, length: $0.length) }
         return hits.filter { hit in
             !hits.contains { other in
                 other.length > hit.length && other.position <= hit.position && other.end >= hit.end
@@ -316,18 +318,111 @@ enum RecipeSpritePicker {
         }
     }
 
+    /// Every keyword variant of a rule list in one dictionary, so matching a line costs a few
+    /// lookups per word instead of a substring search per keyword variant. Gives exactly what
+    /// `firstMatch(of:in:)` gives for each rule.
+    struct RuleIndex {
+        let rules: [Rule]
+        private var lookup: [Substring: [Int]] = [:]
+        private var maxWords = 1
+
+        init(_ rules: [Rule]) {
+            self.rules = rules
+            for (index, rule) in rules.enumerated() {
+                for keyword in rule.keywords {
+                    for variant in RecipeSpritePicker.variants(of: keyword) {
+                        let words = variant.split(separator: " ", omittingEmptySubsequences: false)
+                        // A keyword that can't be a single-spaced phrase could never match.
+                        guard !words.isEmpty, !words.contains(where: \.isEmpty) else { continue }
+                        maxWords = max(maxWords, words.count)
+                        let key = Substring(variant)
+                        if lookup[key]?.last != index { lookup[key, default: []].append(index) }
+                    }
+                }
+            }
+        }
+
+        /// For each matching rule (in rule order): the earliest " variant " position in
+        /// characters, and on a tie the longest.
+        func firstMatches(in text: String) -> [(rule: Int, position: Int, length: Int)] {
+            // Runs of non-space characters, with their character offsets.
+            struct Word { let text: Substring; let start: Int; let count: Int; let spaceAfter: Bool }
+            var words: [Word] = []
+            var offset = 0
+            var wordStart: (index: String.Index, offset: Int)?
+            var index = text.startIndex
+            while index < text.endIndex {
+                if text[index] == " " {
+                    if let begin = wordStart {
+                        words.append(Word(text: text[begin.index..<index], start: begin.offset, count: offset - begin.offset, spaceAfter: true))
+                        wordStart = nil
+                    }
+                } else if wordStart == nil {
+                    wordStart = (index, offset)
+                }
+                offset += 1
+                index = text.index(after: index)
+            }
+            if let begin = wordStart {
+                words.append(Word(text: text[begin.index...], start: begin.offset, count: offset - begin.offset, spaceAfter: false))
+            }
+
+            var best: [Int: (position: Int, length: Int)] = [:]
+            for first in words.indices where words[first].start > 0 { // " variant " needs a space before…
+                var last = first
+                while last < words.count, last - first < maxWords {
+                    // …single spaces inside the phrase…
+                    if last > first, words[last].start != words[last - 1].start + words[last - 1].count + 1 { break }
+                    // …and a space after it.
+                    if words[last].spaceAfter, let ruleIndexes = lookup[text[words[first].text.startIndex..<words[last].text.endIndex]] {
+                        let position = words[first].start - 1
+                        let length = words[last].start + words[last].count - words[first].start + 2
+                        for rule in ruleIndexes {
+                            if let current = best[rule],
+                               current.position < position || (current.position == position && current.length >= length) { continue }
+                            best[rule] = (position, length)
+                        }
+                    }
+                    last += 1
+                }
+            }
+            return best.keys.sorted().map { (rule: $0, position: best[$0]!.position, length: best[$0]!.length) }
+        }
+    }
+
+    /// Indexes for the rule lists `layered` matches against, built once.
+    private enum Indexes {
+        static let signature = RuleIndex(signatureRules)
+        static let heading = RuleIndex(dishRules + ingredientRules + stapleRules)
+        static let ingredient = RuleIndex(ingredientRules)
+        static let staple = RuleIndex(stapleRules)
+        static let cuisine = RuleIndex(cuisineRules)
+        static let method = RuleIndex(methodRules)
+    }
+
     // MARK: Text matching
 
     /// Lower-cased, accent-free words separated by single spaces, padded with a space at each end.
     static func normalize(_ text: String) -> String {
-        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US"))
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: foldingLocale)
             .lowercased()
         let words = folded.components(separatedBy: CharacterSet.lowercaseLetters.inverted).filter { !$0.isEmpty }
         var joined = " " + words.joined(separator: " ") + " "
-        for (phrase, replacement) in rewrites where joined.contains(" \(phrase) ") {
-            joined = joined.replacingOccurrences(of: " \(phrase) ", with: " \(replacement) ")
+        // A rewrite can only apply when all its words are present, so most are skipped
+        // without a substring search. Same result as trying every rewrite in order.
+        var present = Set(words)
+        for rewrite in paddedRewrites
+        where rewrite.words.allSatisfy(present.contains) && joined.contains(rewrite.phrase) {
+            joined = joined.replacingOccurrences(of: rewrite.phrase, with: rewrite.replacement)
+            present = Set(joined.split(separator: " ").map(String.init))
         }
         return joined
+    }
+
+    private static let foldingLocale = Locale(identifier: "en_US")
+
+    private static let paddedRewrites: [(words: [String], phrase: String, replacement: String)] = rewrites.map { phrase, replacement in
+        (phrase.split(separator: " ").map(String.init), " \(phrase) ", " \(replacement) ")
     }
 
     /// Earliest whole-word (or whole-phrase) match of any keyword, allowing simple plurals;
@@ -348,7 +443,7 @@ enum RecipeSpritePicker {
         return best
     }
 
-    private static func variants(of keyword: String) -> [String] {
+    static func variants(of keyword: String) -> [String] {
         var forms = [keyword, keyword + "s", keyword + "es"]
         if keyword.hasSuffix("y"), let last = keyword.dropLast().last, !"aeiou".contains(last) {
             forms.append(keyword.dropLast() + "ies")
@@ -359,6 +454,9 @@ enum RecipeSpritePicker {
     }
 
     // MARK: Cache
+
+    /// Empties the pick cache (tests use it to time cold picks).
+    static func clearCache() { cache.removeAllObjects() }
 
     private final class CacheEntry {
         let input: Input
